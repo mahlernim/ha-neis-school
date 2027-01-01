@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.5
+
+### Fixed
+
+- Stop raising the limited-mode `incomplete_data` repair issue when an entry with
+  an API key falls back to cached data during transient NEIS connection or API
+  errors, and clear any stale `incomplete_data` issue on full-mode refreshes.
+
 ## 0.1.4
 
 ### Changed

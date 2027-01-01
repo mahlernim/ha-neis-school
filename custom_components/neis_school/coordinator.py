@@ -130,6 +130,7 @@ class NeisSchoolCoordinator(DataUpdateCoordinator[NeisCoordinatorData]):
         today = dt_util.now().date()
         if not self.api.has_api_key:
             return await self._async_update_limited(today)
+        self.clear_incomplete_issue()
         snapshot_end = today + timedelta(days=SNAPSHOT_DAYS - 1)
         schedule_end = today + timedelta(days=SCHEDULE_LOOKAHEAD_DAYS)
         self.last_attempt = dt_util.utcnow()
@@ -214,7 +215,6 @@ class NeisSchoolCoordinator(DataUpdateCoordinator[NeisCoordinatorData]):
                 and response.result_code != "LIMITED_MODE"
             ):
                 sources.add(name)
-        self._update_incomplete_issue(sources)
         completed_at = dt_util.utcnow()
         if not failures:
             self.last_attempt = completed_at
