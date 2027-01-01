@@ -352,3 +352,76 @@ async def test_authentication_failure_cancels_pending_recovery(hass) -> None:
     finally:
         if coordinator._cancel_retry is not None:
             coordinator._cancel_retry()
+
+
+async def test_full_mode_connection_failure_clears_and_skips_incomplete_issue(
+    hass,
+) -> None:
+    """Transient outages in full mode must not ask users to add an API key."""
+    today = datetime.fromisoformat("2026-08-13T17:05:00+09:00")
+    entry = _entry()
+    complete = NeisResponse.empty()
+    api = SimpleNamespace(
+        has_api_key=True,
+        get_meals_range=AsyncMock(return_value=complete),
+        get_schedule=AsyncMock(return_value=complete),
+        get_timetable_range=AsyncMock(return_value=complete),
+    )
+    coordinator = NeisSchoolCoordinator(hass, entry, api)
+    issue_id = f"{ISSUE_INCOMPLETE_DATA}_{entry.entry_id}"
+    registry = ir.async_get(hass)
+
+    with patch(
+        "custom_components.neis_school.coordinator.dt_util.now",
+        return_value=today,
+    ):
+        coordinator.data = await coordinator._async_update_data()
+        # Simulate a stale repair issue from an earlier version or mode.
+        coordinator._update_incomplete_issue({"meals", "schedules", "timetables"})
+        assert registry.async_get_issue(DOMAIN, issue_id) is not None
+
+        api.get_meals_range.side_effect = NeisConnectionError("offline")
+        api.get_schedule.side_effect = NeisConnectionError("offline")
+        api.get_timetable_range.side_effect = NeisConnectionError("offline")
+        data = await coordinator._async_update_data()
+
+    try:
+        assert data.incomplete_sources == {"meals", "schedules", "timetables"}
+        assert coordinator.using_cached_data is True
+        assert registry.async_get_issue(DOMAIN, issue_id) is None
+    finally:
+        await coordinator.async_shutdown()
+
+
+async def test_limited_mode_truncation_manages_incomplete_issue(hass) -> None:
+    """Limited mode should still raise and clear incomplete_data on truncation."""
+    today = datetime.fromisoformat("2026-08-13T05:05:00+09:00")
+    entry = _entry()
+    complete = NeisResponse.empty()
+    truncated = NeisResponse(
+        ({"MLSV_YMD": "20260813", "MMEAL_SC_CODE": "2"},),
+        10,
+        False,
+        "INFO-000",
+    )
+    api = SimpleNamespace(
+        has_api_key=False,
+        get_meals=AsyncMock(side_effect=[truncated, complete, complete, complete]),
+        get_schedule=AsyncMock(return_value=complete),
+        get_timetable=AsyncMock(return_value=complete),
+    )
+    coordinator = NeisSchoolCoordinator(hass, entry, api)
+    issue_id = f"{ISSUE_INCOMPLETE_DATA}_{entry.entry_id}"
+    registry = ir.async_get(hass)
+
+    with patch(
+        "custom_components.neis_school.coordinator.dt_util.now",
+        return_value=today,
+    ):
+        await coordinator._async_update_data()
+        issue = registry.async_get_issue(DOMAIN, issue_id)
+        assert issue is not None
+        assert issue.translation_placeholders == {"sources": "meals_today"}
+
+        await coordinator._async_update_data()
+        assert registry.async_get_issue(DOMAIN, issue_id) is None
